@@ -1,0 +1,183 @@
+widget "spotify" {
+  size: 5x2
+  minSize: 4x2
+  padding: 0
+
+  meta {
+    owl: 23
+    description: "What Spotify (or any player) is playing, over a soft blur of the album art, with seek and playback controls."
+    version: "1.0"
+    license: "MIT"
+    category: "media"
+  }
+
+  fps: modes.saver ? 15 : 30
+  source modes = android.modes
+
+  asset spotify = base64"PHN2ZyB3aWR0aD0iOTYiIGhlaWdodD0iOTYiIGZpbGw9IiNmZmZmZmYiIHJvbGU9ImltZyIgdmlld0JveD0iMCAwIDI0IDI0IiB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjx0aXRsZT5TcG90aWZ5PC90aXRsZT48cGF0aCBkPSJNMTIgMEM1LjQgMCAwIDUuNCAwIDEyczUuNCAxMiAxMiAxMiAxMi01LjQgMTItMTJTMTguNjYgMCAxMiAwem01LjUyMSAxNy4zNGMtLjI0LjM1OS0uNjYuNDgtMS4wMjEuMjQtMi44Mi0xLjc0LTYuMzYtMi4xMDEtMTAuNTYxLTEuMTQxLS40MTguMTIyLS43NzktLjE3OS0uODk5LS41MzktLjEyLS40MjEuMTgtLjc4LjU0LS45IDQuNTYtMS4wMjEgOC41Mi0uNiAxMS42NCAxLjMyLjQyLjE4LjQ3OS42NTkuMzAxIDEuMDJ6bTEuNDQtMy4zYy0uMzAxLjQyLS44NDEuNi0xLjI2Mi4zLTMuMjM5LTEuOTgtOC4xNTktMi41OC0xMS45MzktMS4zOC0uNDc5LjEyLTEuMDItLjEyLTEuMTQtLjYtLjEyLS40OC4xMi0xLjAyMS42LTEuMTQxQzkuNiA5LjkgMTUgMTAuNTYxIDE4LjcyIDEyLjg0Yy4zNjEuMTgxLjU0Ljc4LjI0MSAxLjJ6bS4xMi0zLjM2QzE1LjI0IDguNCA4LjgyIDguMTYgNS4xNiA5LjMwMWMtLjYuMTc5LTEuMi0uMTgxLTEuMzgtLjcyMS0uMTgtLjYwMS4xOC0xLjIuNzItMS4zODEgNC4yNi0xLjI2IDExLjI4LTEuMDIgMTUuNzIxIDEuNjIxLjUzOS4zLjcxOSAxLjAyLjQxOSAxLjU2LS4yOTkuNDIxLTEuMDIuNTk5LTEuNTU5LjN6Ii8+PC9zdmc+"
+
+  // What Spotify (or whatever else) is playing, with the album art washed out over the whole tile
+  // as its background: the art drawn a few dp small and scaled up, so its colors blur into each other.
+  source m = android.media
+
+  let allowed = m == null || m.available != false
+  let has = m != null && m.title != null
+  let dur = num(m.duration, 0)
+  let pos = dur > 0 ? clamp(num(m.position, 0), 0, dur) : num(m.position, 0)
+  let ink = #ffffff
+  let soft = alpha(#ffffff, 0.7)
+  let art = clamp((tileHeight ?? 130) - 28, 48, 140)
+
+  onTap: { if has { media("open") } else { androidApp("com.spotify.music") } }
+
+  component Clock(s) {
+    Text { text: "${floor(s / 60)}:${pad(floor(s % 60), 2, "0")}"; style: label; color: soft; font: mono; maxLines: 1 }
+  }
+
+  component Control(kind, big = false) {
+    Box {
+      size: big ? 38 : 30
+      onTap: media(kind)
+      Canvas {
+        let cx = width / 2
+        let cy = height / 2
+        let d = min(width, height)
+        if kind == "toggle" {
+          circle(cx, cy, d / 2, fill: ink)
+          if m.playing == true {
+            rect(cx - d * 0.15, cy - d * 0.18, d * 0.11, d * 0.36, radius: d * 0.03, fill: #000000)
+            rect(cx + d * 0.04, cy - d * 0.18, d * 0.11, d * 0.36, radius: d * 0.03, fill: #000000)
+          } else {
+            path([[cx - d * 0.12, cy - d * 0.2], [cx + d * 0.21, cy], [cx - d * 0.12, cy + d * 0.2]], closed: true, fill: #000000)
+          }
+        } else {
+          let dir = kind == "next" ? 1 : -1
+          path([[cx - d * 0.19 * dir, cy - d * 0.2], [cx + d * 0.1 * dir, cy], [cx - d * 0.19 * dir, cy + d * 0.2]], closed: true, fill: ink)
+          rect(dir > 0 ? cx + d * 0.1 : cx - d * 0.18, cy - d * 0.2, d * 0.08, d * 0.4, radius: d * 0.03, fill: ink)
+        }
+      }
+    }
+  }
+
+  Box {
+    fill: true
+    radius: 16 * corners
+    clip: true
+    background: #121212
+
+    // The color wash: the album art blurred by a shader into its main colors, darkened for the text.
+    if has && m.art != null {
+      Shader {
+        fill: true
+        fallback: #1f1f1f
+        uniforms: { art: m.art }
+        code: """
+          uniform shader art;
+          // A very soft blur of the album art: each pixel is a Gaussian-weighted average of a 6x6
+          // grid of samples, so only its big color areas are left. Then saturated a little and
+          // darkened where it's bright, so white text stays readable.
+          const int N = 6;
+          half4 main(float2 p) {
+            float2 uv = p / size;
+            half3 sum = half3(0.0);
+            float wsum = 0.0;
+            for (int i = 0; i < N; i++) {
+              for (int j = 0; j < N; j++) {
+                float2 q = (float2(float(i), float(j)) + 0.5) / float(N);
+                float2 d = q - uv;
+                float w = exp(-dot(d, d) / 0.09);
+                sum += art.eval(q).rgb * w;
+                wsum += w;
+              }
+            }
+            half3 c = sum / wsum;
+            float l = dot(c, half3(0.299, 0.587, 0.114));
+            c = mix(half3(l), c, 1.35);
+            c = clamp(c, 0.0, 1.0);
+            c *= 0.36 / max(l, 0.36);
+            // A touch darker toward the bottom right, where the controls sit.
+            c *= 1.0 - 0.18 * (uv.x * 0.5 + uv.y * 0.5);
+            return half4(c, 1.0);
+          }
+        """
+      }
+    }
+
+    if !allowed {
+      Column {
+        fill: true
+        justify: center
+        gap: 6
+        padding: 14
+        onTap: media("open")
+        Text { text: "Spotify"; bold: true; color: ink }
+        Text { text: "Allow notification access so the launcher can see what's playing. Tap to open the setting."; style: small; color: soft; maxLines: 3 }
+      }
+    } else {
+      Row {
+        fill: true
+        padding: 14
+        gap: 14
+        align: center
+
+        Box {
+          size: art
+          radius: 8
+          clip: true
+          align: center
+          background: alpha(#ffffff, 0.08)
+          if has && m.art != null {
+            Image { src: m.art; fit: cover; fill: true }
+          } else {
+            Image { src: spotify; size: art * 0.45; tint: #1ed760 }
+          }
+        }
+
+        Column {
+          weight: 1
+          fill: height
+          gap: 2
+          Row {
+            gap: 6
+            align: center
+            Image { src: spotify; size: 14; tint: has && m.playing == true ? #1ed760 : soft }
+            Text { text: has ? (m.app ?? "Spotify") : "Spotify"; style: label; color: soft; maxLines: 1; weight: 1 }
+          }
+          if has {
+            Text { text: m.title; bold: true; color: ink; maxLines: 1 }
+            Text { text: m.artist ?? ""; style: small; color: soft; maxLines: 1 }
+          } else {
+            Text { text: "nothing playing"; bold: true; color: ink; maxLines: 1 }
+            Text { text: "tap to open Spotify"; style: small; color: soft; maxLines: 1 }
+          }
+          Spacer { weight: 1 }
+          if has && dur > 0 {
+            // The times sit at either end of the bar, leaving the row below to the buttons.
+            Row {
+              align: center
+              gap: 8
+              Clock { s: pos }
+              if m.canSeek == true {
+                Slider { value: pos; max: dur; color: ink; track: alpha(#ffffff, 0.25); weight: 1; onChange: media("seek", value) }
+              } else {
+                Progress { value: pos; max: dur; height: 4; color: ink; track: alpha(#ffffff, 0.25); weight: 1; animate value: tween(900ms, "linear") }
+              }
+              Clock { s: dur }
+            }
+          }
+          if has {
+            Row {
+              align: center
+              justify: center
+              fill: width
+              gap: 28
+              Control { kind: "previous" }
+              Control { kind: "toggle"; big: true }
+              Control { kind: "next" }
+            }
+          }
+        }
+      }
+    }
+  }
+}
